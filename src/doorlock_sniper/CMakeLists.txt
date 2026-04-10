@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.8)
 project(doorlock_sniper)
 
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic -O2)
 endif()
@@ -43,24 +45,30 @@ add_library(video_encoder_node SHARED
 
 target_compile_features(video_encoder_node PUBLIC cxx_std_17)
 
-ament_target_dependencies(video_encoder_node
-  rclcpp
-  rclcpp_components
-  sensor_msgs
-  cv_bridge
-  std_msgs
-  OpenCV
-)
+# ament_target_dependencies(video_encoder_node
+#   rclcpp
+#   rclcpp_components
+#   sensor_msgs
+#   cv_bridge
+#   std_msgs
+#   OpenCV
+# )
 
-# 链接 GStreamer 库
-target_link_libraries(video_encoder_node
-  ${GSTREAMER_LIBRARIES}
-  ${GSTREAMER_APP_LIBRARIES}
-)
-
-# 关键：链接生成的消息类型支持（确保头文件生成顺序）
+#把当前包生成的消息 C++ typesupport 库链接进节点
 rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} "rosidl_typesupport_cpp")
-target_link_libraries(video_encoder_node ${cpp_typesupport_target})
+
+target_link_libraries(video_encoder_node PUBLIC
+	rclcpp::rclcpp
+	rclcpp_components::component
+	rclcpp_components::component_manager
+	sensor_msgs::sensor_msgs_library
+	cv_bridge::cv_bridge
+	${std_msgs_TARGETS}
+	${OpenCV_LIBS}
+    ${GSTREAMER_LIBRARIES}
+    ${GSTREAMER_APP_LIBRARIES}
+	${cpp_typesupport_target}
+)
 
 # 注册组件插件
 rclcpp_components_register_nodes(video_encoder_node "doorlock_sniper::VideoEncoderNode")

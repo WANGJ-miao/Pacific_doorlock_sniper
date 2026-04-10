@@ -91,7 +91,7 @@ public:
 
       while (rclcpp::ok()) {
         nRet = MV_CC_GetImageBuffer(camera_handle_, &out_frame, 1000);
-        if (MV_OK == nRet) {
+        if (nRet == MV_OK) {
           image_msg_.header.stamp = this->now();
           image_msg_.width = out_frame.stFrameInfo.nWidth;
           image_msg_.height = out_frame.stFrameInfo.nHeight;
@@ -113,7 +113,6 @@ public:
           );
           
           cv::cvtColor(bayer_mat, rgb_mat, cv::COLOR_BayerRG2RGB);
-          // cv::cvtColor(bayer_mat, rgb_mat, cv::COLOR_BayerRG2BGR);
           
           if (rgb_mat.empty()) {
             RCLCPP_ERROR(this->get_logger(), "OpenCV cvtColor failed!");
@@ -154,7 +153,7 @@ public:
           fail_conut_++;
         }
 
-        if (fail_conut_ > 5) {
+        if (fail_conut_ > 5) {//一旦插上了， 要是拔下来没抓到图像就会直接触发rclcpp::shutdown然后退出
           RCLCPP_FATAL(this->get_logger(), "Camera failed!");
           rclcpp::shutdown();
         }
@@ -220,7 +219,7 @@ private:
     double gain = this->declare_parameter("gain", static_cast<double>(f_value.fCurValue), param_desc);
     MV_CC_SetFloatValue(camera_handle_, "Gain", static_cast<float>(gain));
   }
-  rcl_interfaces::msg::SetParametersResult parametersCallback(
+  rcl_interfaces::msg::SetParametersResult parametersCallback(//有一个小问题， 要是同时更改两个参数， 其中一个失败了，这时会发生：其中一个相机参数改变了，但是ros2中的参数会因为另一个参数修改失败而不会改变
     const std::vector<rclcpp::Parameter> & parameters){
     rcl_interfaces::msg::SetParametersResult result;
     result.successful = true;  // 默认成功
