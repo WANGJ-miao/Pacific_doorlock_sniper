@@ -347,6 +347,7 @@ void VideoEncoderNode::initialize_gstreamer()
     return;
   }
 
+  //start the pipeline
   GstStateChangeReturn ret = gst_element_set_state(pipeline_, GST_STATE_PLAYING);
   if (ret == GST_STATE_CHANGE_FAILURE) {
     RCLCPP_FATAL(this->get_logger(), "GStreamer pipeline start failed");
@@ -375,6 +376,9 @@ cv::Mat VideoEncoderNode::preprocess_image(
   cv::Mat * roi_downsample,
   cv::Mat * static_removed)
 {
+	//x, y:the top left corner of the cropped area   
+	//param_crop_size_:the side length of the cropped area
+	//w, h:the width and height of the cropped area
   int x = (input.cols - param_crop_size_) / 2;
   int y = (input.rows - param_crop_size_) / 2;
   x = std::max(0, x);
@@ -418,6 +422,7 @@ cv::Mat VideoEncoderNode::preprocess_image(
 
   cv::Mat motion_mask;
   cv::threshold(diff, motion_mask, param_motion_threshold_, 255, cv::THRESH_BINARY);
+  //generate the erosion kernel and erode
   if (param_motion_erode_px_ > 0) {
     if (motion_erode_kernel_.empty()) {
       const int k = 2 * param_motion_erode_px_ + 1;
@@ -426,6 +431,7 @@ cv::Mat VideoEncoderNode::preprocess_image(
     }
     cv::erode(motion_mask, motion_mask, motion_erode_kernel_, cv::Point(-1, -1), 1);
   }
+  //generate the dilation kernel and dilate
   if (param_motion_dilate_px_ > 0) {
     if (motion_dilate_kernel_.empty()) {
       const int k = 2 * param_motion_dilate_px_ + 1;
@@ -434,17 +440,22 @@ cv::Mat VideoEncoderNode::preprocess_image(
     }
     cv::dilate(motion_mask, motion_mask, motion_dilate_kernel_, cv::Point(-1, -1), 1);
   }
+
   const double motion_ratio_raw =
     static_cast<double>(cv::countNonZero(motion_mask)) / static_cast<double>(motion_mask.total());
   const bool suppress_trail = (motion_ratio_raw >= param_trail_disable_motion_ratio_);
 
+  cv::Mat true_motion_mask = motion_mask.clone();
+
   // 中心区域保护：不做静态模糊
   if (param_center_clear_size_ > 0) {
     const int clear_size = std::min({param_center_clear_size_, working.cols, working.rows});
+	//x0, y0:保护区域的左上角坐标
     const int x0 = std::max(0, working.cols / 2 - clear_size / 2);
     const int y0 = std::max(0, working.rows / 2 - clear_size / 2);
     const int cw = std::min(clear_size, working.cols - x0);
     const int ch = std::min(clear_size, working.rows - y0);
+	//把受保护区域的motionmask直接涂成255
     cv::rectangle(motion_mask, cv::Rect(x0, y0, cw, ch), cv::Scalar(255), cv::FILLED);
   }
 
@@ -462,7 +473,9 @@ cv::Mat VideoEncoderNode::preprocess_image(
     std::max(0.0, param_bg_blur_sigma_),
     std::max(0.0, param_bg_blur_sigma_));
 
+  //focused全灰
   cv::Mat focused = blurred_static.clone();
+  //处理focused, 把运动的部分（包括中间保护区域）变成彩色
   working.copyTo(focused, motion_mask);
   if (static_removed) {
     focused.copyTo(*static_removed);
@@ -470,7 +483,7 @@ cv::Mat VideoEncoderNode::preprocess_image(
 
   // 运动拖影：简单时域 max（当前+历史N帧），仅作用在运动区域联合掩码
   if (param_motion_trail_frames_ > 0) {
-    motion_mask_history_.push_back(motion_mask.clone());
+    motion_mask_history_.push_back(true_motion_mask.clone());
     trail_frame_history_.push_back(working.clone());
     const size_t max_history = static_cast<size_t>(param_motion_trail_frames_ + 1);
     while (motion_mask_history_.size() > max_history) {
@@ -482,7 +495,7 @@ cv::Mat VideoEncoderNode::preprocess_image(
 
     const size_t history_size = motion_mask_history_.size();
     if (!suppress_trail && history_size > 1 && history_size == trail_frame_history_.size()) {
-      cv::Mat trail_mask = motion_mask.clone();
+      cv::Mat trail_mask = true_motion_mask.clone();
       cv::Mat trail_img = working.clone();
       for (size_t i = 0; i < history_size - 1; ++i) {
         cv::bitwise_or(trail_mask, motion_mask_history_[i], trail_mask);
@@ -502,7 +515,7 @@ cv::Mat VideoEncoderNode::preprocess_image(
 void VideoEncoderNode::image_callback(const sensor_msgs::msg::Image::SharedPtr msg)
 {
   try {
-    // 仅在明确要求低于 60fps 时做抽帧；60fps 模式不主动丢帧
+    // 在明确要求低于 60fps 时做抽帧；60fps 模式不主动丢帧
     if (param_output_fps_ < 60) {
       const int64_t stamp_ns = rclcpp::Time(msg->header.stamp).nanoseconds();
       const int64_t frame_interval_ns = 1000000000LL / std::max(param_output_fps_, 1);
@@ -514,6 +527,9 @@ void VideoEncoderNode::image_callback(const sensor_msgs::msg::Image::SharedPtr m
     }
 
     cv::Mat input = cv_bridge::toCvShare(msg, "bgr8")->image;
+	/* auto header = cv_bridge::toCvShare(msg)->header; */ 
+	/* auto id = header.frame_id; */
+	/* RCLCPP_INFO(this->get_logger(), "frame_id: %s", id.c_str()); */
     cv::Mat roi_downsample;
     cv::Mat static_removed;
     cv::Mat processed = preprocess_image(input, &roi_downsample, &static_removed);
