@@ -157,7 +157,7 @@ public:
           fail_conut_++;
         }
 
-        if (fail_conut_ > 5) {//一旦插上了， 要是拔下来没抓到图像就会直接触发rclcpp::shutdown然后退出
+        if (fail_conut_ > 5) {
           RCLCPP_FATAL(this->get_logger(), "Camera failed!");
           rclcpp::shutdown();
         }

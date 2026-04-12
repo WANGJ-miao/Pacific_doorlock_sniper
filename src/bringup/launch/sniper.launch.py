@@ -13,8 +13,8 @@ def generate_launch_description():
         project_root = project_root.parents[1]
     
     debug_dump_dir = str(project_root / 'sniper_debug_imgs')  # 调试图片保存目录
-    debug_dump_enable = False          # 调试开关：每N帧保存5个窗口画面
-    debug_dump_every_n_frames = 1     # 调试保存间隔(帧)
+    debug_dump_enable = True          # 调试开关：每N帧保存5个窗口画面
+    debug_dump_every_n_frames = 100     # 调试保存间隔(帧)
     dump_save_raw = False              # 保存编码端 Raw 窗口
     dump_save_roi = True              # 保存编码端 ROI 窗口
     dump_save_static = False           # 保存编码端 Static 窗口
