@@ -13,7 +13,7 @@ def generate_launch_description():
         project_root = project_root.parents[1]
     
     debug_dump_dir = str(project_root / 'sniper_debug_imgs')  # 调试图片保存目录
-    debug_dump_enable = True          # 调试开关：每N帧保存5个窗口画面
+    debug_dump_enable = False          # 调试开关：每N帧保存5个窗口画面
     debug_dump_every_n_frames = 100     # 调试保存间隔(帧)
     dump_save_raw = False              # 保存编码端 Raw 窗口
     dump_save_roi = True              # 保存编码端 ROI 窗口
@@ -55,7 +55,7 @@ def generate_launch_description():
                     {'x264_preset': x264_preset},                        # x264 preset: auto/ultrafast/.../veryslow
                     {'output_fps': 60},                                  # 输出帧率
                     {'packet_size': 300},                                # 固定分包大小(byte)
-                    {'enable_display': True},                            # 编码端调试显示开关
+                    {'enable_display': False},                            # 编码端调试显示开关
                     {'debug_dump_enable': debug_dump_enable},            # 开启后每N帧保存编码端窗口画面
                     {'debug_dump_every_n_frames': debug_dump_every_n_frames},  # 编码端保存间隔(帧)
                     {'debug_dump_save_raw': dump_save_raw},              # 编码端 Raw 窗口保存开关
@@ -77,7 +77,11 @@ def generate_launch_description():
                     {'force_monochrome': False},                         # 强制全画面灰度
                     {'bandwidth_limit_kbytes': hard_max_bitrate_kbytes}, # 发送硬上限(kB/s)
                     {'bandwidth_window_s': 2.0},                         # 限速滑动窗口时长(s)
-                    {'max_tx_delay_s': 1.0}                              # 发送队列最大允许时延(s)
+                    {'max_tx_delay_s': 1.0},                              # 发送队列最大允许时延(s)
+                    {'enable_serial_tx': True},
+                    {'serial_device': '/dev/serial/by-id/你的裁判系统串口'},   #TODO
+                    {'serial_baudrate': 921600}
+
                 ],
                 extra_arguments=[{'use_intra_process_comms': True}]      # 启用进程内零拷贝
             )
@@ -85,30 +89,30 @@ def generate_launch_description():
         output='screen',
     )
 
-    # 解码端（Python 节点，独立进程）
-    decoder_node = Node(
-        package='doorlock_decoder',       # 修正：只保留这一个 package 参数
-        executable='decoder_node',        # 对应 setup.py 中的 entry point
-        name='video_decoder',
-        parameters=[
-            {'topic': '/video_stream'},      # 订阅的视频流话题
-            {'display': True},               # 解码端显示开关
-            {'width': encode_size},                  # 解码期望宽度
-            {'height': encode_size},                 # 解码期望高度
-            {'display_scale': 2},            # 显示放大倍数(300->600)
-            {'crosshair_offset_x': 0},       # 准心相对中心X偏移
-            {'crosshair_offset_y': 0},       # 准心相对中心Y偏移
-            {'crosshair_width': 1},          # 准心线宽(像素)
-            {'debug_dump_enable': debug_dump_enable},            # 开启后每N帧保存解码窗口画面
-            {'debug_dump_every_n_frames': debug_dump_every_n_frames},  # 解码端保存间隔(帧)
-            {'debug_dump_save_decoder': dump_save_decoder},      # 解码端窗口保存开关
-            {'debug_dump_dir': debug_dump_dir}                  # 调试图片根目录
-        ],
-        output='screen',
-        emulate_tty=True,
-    )
+    # # 解码端（Python 节点，独立进程）
+    # decoder_node = Node(
+    #     package='doorlock_decoder',       # 修正：只保留这一个 package 参数
+    #     executable='decoder_node',        # 对应 setup.py 中的 entry point
+    #     name='video_decoder',
+    #     parameters=[
+    #         {'topic': '/video_stream'},      # 订阅的视频流话题
+    #         {'display': True},               # 解码端显示开关
+    #         {'width': encode_size},                  # 解码期望宽度
+    #         {'height': encode_size},                 # 解码期望高度
+    #         {'display_scale': 2},            # 显示放大倍数(300->600)
+    #         {'crosshair_offset_x': 0},       # 准心相对中心X偏移
+    #         {'crosshair_offset_y': 100},       # 准心相对中心Y偏移
+    #         {'crosshair_width': 1},          # 准心线宽(像素)
+    #         {'debug_dump_enable': debug_dump_enable},            # 开启后每N帧保存解码窗口画面
+    #         {'debug_dump_every_n_frames': debug_dump_every_n_frames},  # 解码端保存间隔(帧)
+    #         {'debug_dump_save_decoder': dump_save_decoder},      # 解码端窗口保存开关
+    #         {'debug_dump_dir': debug_dump_dir}                  # 调试图片根目录
+    #     ],
+    #     output='screen',
+    #     emulate_tty=True,
+    # )
 
     return LaunchDescription([
         encoder_container,
-        decoder_node
+        # decoder_node
     ])

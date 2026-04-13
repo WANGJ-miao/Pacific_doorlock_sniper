@@ -1,4 +1,6 @@
 #include "doorlock_sniper/video_encoder_node.hpp"
+#include "doorlock_sniper/crc.hpp"
+#include "doorlock_sniper/serial_sender.hpp"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -6,6 +8,7 @@
 #include <cv_bridge/cv_bridge.hpp>
 #include <filesystem>
 #include <iomanip>
+#include <memory>
 #include <rclcpp_components/register_node_macro.hpp>
 #include <sstream>
 
@@ -14,18 +17,20 @@ namespace doorlock_sniper {
 VideoEncoderNode::VideoEncoderNode(const rclcpp::NodeOptions &options)
     : Node("video_encoder_node", options), pipeline_(nullptr), appsrc_(nullptr),
       appsink_(nullptr), bus_(nullptr),
-      packet_sequence_id_(0),                  // 初始化顺序与声明一致
-      frame_count_(0), display_running_(false) // 最后初始化
+      packet_sequence_id_(0), // 初始化顺序与声明一致
+      frame_count_(0), display_running_(false), referee_seq_(0) // 最后初始化
 {
-  constexpr int kVideoPacketBytes = 150;
+  constexpr int kRefereeMaxDataLen = 300;
+  /* constexpr int kVideoChunkHeaderLen = sizeof(VideoChunkHeader); */
+  /* const int payload_bytes = kRefereeMaxDataLen - kVideoChunkHeaderLen; */
+  const int payload_bytes = kRefereeMaxDataLen;
 
   param_input_topic_ = this->declare_parameter("input_topic", "/image_raw");
   param_crop_size_ = this->declare_parameter("crop_size", 800);
   param_output_size_ = this->declare_parameter("output_size", 400);
   param_output_fps_ = this->declare_parameter("output_fps", 60);
   param_target_bitrate_ = this->declare_parameter("target_bitrate", 40);
-  param_packet_size_ =
-      this->declare_parameter("packet_size", kVideoPacketBytes);
+  param_packet_size_ = this->declare_parameter("packet_size", payload_bytes);
   param_static_simplify_ = this->declare_parameter("static_simplify", true);
   param_motion_threshold_ = this->declare_parameter("motion_threshold", 14);
   param_motion_erode_px_ = this->declare_parameter("motion_erode_px", 1);
@@ -60,6 +65,10 @@ VideoEncoderNode::VideoEncoderNode(const rclcpp::NodeOptions &options)
       this->declare_parameter("debug_dump_save_final", true);
   param_debug_dump_dir_ = this->declare_parameter(
       "debug_dump_dir", std::string("sniper_debug_imgs"));
+  param_serial_baudrate_ = this->declare_parameter("serial_baudrate", 921600);
+  param_serial_device_ = this->declare_parameter(
+      "serial_device", std::string("/dev/serial/by-id/...")); // TODO
+  param_enable_serial_tx_ = this->declare_parameter("enable_serial_tx", true);
 
   if (param_output_fps_ < 1) {
     RCLCPP_WARN(this->get_logger(), "Invalid output_fps=%d, clamp to 1",
@@ -70,14 +79,6 @@ VideoEncoderNode::VideoEncoderNode(const rclcpp::NodeOptions &options)
     RCLCPP_WARN(this->get_logger(), "output_fps=%d too high, clamp to 60",
                 param_output_fps_);
     param_output_fps_ = 60;
-  }
-
-  if (param_packet_size_ != kVideoPacketBytes) {
-    RCLCPP_WARN(this->get_logger(),
-                "VideoPacket.msg payload is fixed to %d bytes, override "
-                "packet_size %d -> %d",
-                kVideoPacketBytes, param_packet_size_, kVideoPacketBytes);
-    param_packet_size_ = kVideoPacketBytes;
   }
 
   if (param_target_bitrate_ < 200) {
@@ -192,10 +193,23 @@ VideoEncoderNode::VideoEncoderNode(const rclcpp::NodeOptions &options)
       std::bind(&VideoEncoderNode::image_callback, this,
                 std::placeholders::_1));
 
-  packet_pub_ = this->create_publisher<doorlock_sniper::msg::VideoPacket>(
-      "video_stream", rclcpp::QoS(rclcpp::KeepLast(3000)).reliable());
+  /* packet_pub_ = this->create_publisher<doorlock_sniper::msg::VideoPacket>( */
+  /*     "video_stream", rclcpp::QoS(rclcpp::KeepLast(3000)).reliable()); */
 
   initialize_gstreamer();
+
+  // initialize the serial
+  if (param_enable_serial_tx_) {
+    serial_sender_ = std::make_unique<SerialSender>();
+    if (!serial_sender_->open_port(param_serial_device_,
+                                   param_serial_baudrate_)) {
+      RCLCPP_ERROR(this->get_logger(), "Failed to open seiral port: %s @ %d",
+                   param_serial_device_.c_str(), param_serial_baudrate_);
+    } else {
+      RCLCPP_INFO(this->get_logger(), "Serial Tx is ready :%s @ %d",
+                  param_serial_device_.c_str(), param_serial_baudrate_);
+    }
+  }
 
   if (param_enable_display_) {
     display_running_ = true;
@@ -223,6 +237,9 @@ VideoEncoderNode::~VideoEncoderNode() {
     if (display_thread_.joinable())
       display_thread_.join();
     cv::destroyAllWindows();
+  }
+  if (serial_sender_) {
+    serial_sender_->close();
   }
   shutdown_gstreamer();
 }
@@ -617,15 +634,32 @@ void VideoEncoderNode::pull_stream_and_packetize() {
           break;
         }
 
-        doorlock_sniper::msg::VideoPacket pkt;
-        pkt.sequence_id = packet_sequence_id_++;
-        pkt.timestamp_ns = now_ns;
+        /* VideoChunkHeader vhdr; */
+        /* vhdr.sequence_id = packet_sequence_id_++; */
+        /* auto data = */
+        /*     pack_video_data(vhdr, stream_buffer_.data(), param_packet_size_);
+         */
+        auto frame = pack_referee_frame(0x0310, stream_buffer_.data(),
+                                        param_packet_size_);
+        // 串口发送
+        if (param_enable_serial_tx_ && serial_sender_) {
+          if (!serial_sender_->write(frame.data(), frame.size())) {
+            RCLCPP_WARN(this->get_logger(),
+                        "Serial write failed, frame_size=%zu", frame.size());
+            break;
+          }
+        }
 
-        pkt.data.fill(0);
-        memcpy(pkt.data.data(), stream_buffer_.data(), param_packet_size_);
+        /* doorlock_sniper::msg::VideoPacket pkt; */
+        /* pkt.sequence_id = packet_sequence_id_++; */
+        /* pkt.timestamp_ns = now_ns; */
 
-        // 正式发送
-        packet_pub_->publish(pkt);
+        /* pkt.data.fill(0); */
+        /* memcpy(pkt.data.data(), stream_buffer_.data(), param_packet_size_);
+         */
+
+        /* // 正式发送 */
+        /* packet_pub_->publish(pkt); */
         // 把这次发送行为记录进滑动窗口
         sent_window_.emplace_back(now_ns, packet_bytes);
         sent_window_bytes_ += packet_bytes;
@@ -782,6 +816,41 @@ void VideoEncoderNode::display_loop() {
   cv::destroyWindow("Doorlock Sniper ROI");
   cv::destroyWindow("Doorlock Sniper Static");
   cv::destroyWindow("Doorlock Sniper");
+}
+
+std::vector<uint8_t> VideoEncoderNode::pack_referee_frame(uint16_t cmd_id,
+                                                          const uint8_t *data,
+                                                          size_t len) {
+  constexpr uint8_t kSof = 0xA5;
+  constexpr size_t kHeaderLen = 5;
+  constexpr size_t kCmdIdLen = 2;
+  constexpr size_t kTailLen = 2;
+
+  if (len > 300) {
+    return {};
+  }
+
+  std::vector<uint8_t> frame(kHeaderLen + kCmdIdLen + len + kTailLen, 0);
+
+  frame[0] = kSof;
+
+	//little endian
+  const uint16_t data_length = static_cast<uint16_t>(len);
+  frame[1] = static_cast<uint8_t>(data_length & 0x00ff);
+  frame[2] = static_cast<uint8_t>((data_length >> 8) & 0x00ff);
+  frame[3] = referee_seq_++;
+
+  append_crc8_check_sum(frame.data(), kHeaderLen);
+
+  frame[5] = static_cast<uint8_t>(cmd_id & 0x00ff);
+  frame[6] = static_cast<uint8_t>((cmd_id >> 8) & 0x00ff);
+
+  if (data != nullptr && len > 0) {
+    std::memcpy(frame.data() + kHeaderLen + kCmdIdLen, data, len);
+  }
+
+  append_crc16_check_sum(frame.data(), frame.size());
+  return frame;
 }
 
 } // namespace doorlock_sniper
