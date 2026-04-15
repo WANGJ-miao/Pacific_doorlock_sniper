@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdint>
 #include <cstring> // 为 memcpy/memset
 #include <cv_bridge/cv_bridge.hpp>
 #include <filesystem>
@@ -11,8 +12,13 @@
 #include <memory>
 #include <rclcpp_components/register_node_macro.hpp>
 #include <sstream>
+#include <sys/types.h>
+#include <vector>
 
 namespace doorlock_sniper {
+
+constexpr int kRefereeMaxDataLen = 300;
+constexpr int payload_bytes = kRefereeMaxDataLen;
 
 VideoEncoderNode::VideoEncoderNode(const rclcpp::NodeOptions &options)
     : Node("video_encoder_node", options), pipeline_(nullptr), appsrc_(nullptr),
@@ -20,10 +26,6 @@ VideoEncoderNode::VideoEncoderNode(const rclcpp::NodeOptions &options)
       packet_sequence_id_(0), // 初始化顺序与声明一致
       frame_count_(0), display_running_(false), referee_seq_(0) // 最后初始化
 {
-  constexpr int kRefereeMaxDataLen = 300;
-  /* constexpr int kVideoChunkHeaderLen = sizeof(VideoChunkHeader); */
-  /* const int payload_bytes = kRefereeMaxDataLen - kVideoChunkHeaderLen; */
-  const int payload_bytes = kRefereeMaxDataLen;
 
   param_input_topic_ = this->declare_parameter("input_topic", "/image_raw");
   param_crop_size_ = this->declare_parameter("crop_size", 800);
@@ -639,13 +641,12 @@ void VideoEncoderNode::pull_stream_and_packetize() {
         /* auto data = */
         /*     pack_video_data(vhdr, stream_buffer_.data(), param_packet_size_);
          */
-        auto frame = pack_referee_frame(0x0310, stream_buffer_.data(),
-                                        param_packet_size_);
+        auto packet = pack_mcu_packet(stream_buffer_.data());
         // 串口发送
         if (param_enable_serial_tx_ && serial_sender_) {
-          if (!serial_sender_->write(frame.data(), frame.size())) {
+          if (!serial_sender_->write(packet.data(), packet.size())) {
             RCLCPP_WARN(this->get_logger(),
-                        "Serial write failed, frame_size=%zu", frame.size());
+                        "Serial write failed, frame_size=%zu", packet.size());
             break;
           }
         }
@@ -818,39 +819,15 @@ void VideoEncoderNode::display_loop() {
   cv::destroyWindow("Doorlock Sniper");
 }
 
-std::vector<uint8_t> VideoEncoderNode::pack_referee_frame(uint16_t cmd_id,
-                                                          const uint8_t *data,
-                                                          size_t len) {
-  constexpr uint8_t kSof = 0xA5;
-  constexpr size_t kHeaderLen = 5;
-  constexpr size_t kCmdIdLen = 2;
-  constexpr size_t kTailLen = 2;
-
-  if (len > 300) {
-    return {};
-  }
-
-  std::vector<uint8_t> frame(kHeaderLen + kCmdIdLen + len + kTailLen, 0);
-
-  frame[0] = kSof;
-
-	//little endian
-  const uint16_t data_length = static_cast<uint16_t>(len);
-  frame[1] = static_cast<uint8_t>(data_length & 0x00ff);
-  frame[2] = static_cast<uint8_t>((data_length >> 8) & 0x00ff);
-  frame[3] = referee_seq_++;
-
-  append_crc8_check_sum(frame.data(), kHeaderLen);
-
-  frame[5] = static_cast<uint8_t>(cmd_id & 0x00ff);
-  frame[6] = static_cast<uint8_t>((cmd_id >> 8) & 0x00ff);
-
-  if (data != nullptr && len > 0) {
-    std::memcpy(frame.data() + kHeaderLen + kCmdIdLen, data, len);
-  }
-
-  append_crc16_check_sum(frame.data(), frame.size());
-  return frame;
+std::vector<uint8_t> VideoEncoderNode::pack_mcu_packet(uint8_t *data) {
+	constexpr int header_length = 2;
+	constexpr int crc_length = 2;
+	std::vector<uint8_t> mcu_packet(header_length + payload_bytes + crc_length);
+	mcu_packet[0] = 'E';
+	mcu_packet[1] = 'G';
+	std::memcpy(mcu_packet.data() + header_length, data, payload_bytes);//payload_bytes=300
+	append_crc16_check_sum(mcu_packet.data(), sizeof(mcu_packet));
+	return mcu_packet;
 }
 
 } // namespace doorlock_sniper

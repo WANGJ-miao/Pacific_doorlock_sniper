@@ -130,7 +130,8 @@ private:
 
 	//打包数据
 	/* std::vector<uint8_t> pack_video_data(const VideoChunkHeader& vhdr, const uint8_t* data, size_t data_size);//TODO */
-	std::vector<uint8_t> pack_referee_frame(uint16_t cmd_id, const uint8_t* data, size_t len);
+	/* std::vector<uint8_t> pack_referee_frame(uint16_t cmd_id, const uint8_t* data, size_t len); */
+	std::vector<uint8_t> pack_mcu_packet(uint8_t* data);
 };
 
 } // namespace doorlock_sniper
