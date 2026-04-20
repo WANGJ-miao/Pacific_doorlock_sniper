@@ -1,9 +1,11 @@
 #ifndef DOORLOCK_SNIPER_VIDEO_ENCODER_NODE_HPP_
 #define DOORLOCK_SNIPER_VIDEO_ENCODER_NODE_HPP_
 
+#include <cstdint>
 #include <gst/gst.h>
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
+#include <memory>
 #include <opencv2/opencv.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/image.hpp>
@@ -13,7 +15,8 @@
 #include <vector>
 #include <deque>
 
-#include "doorlock_sniper/msg/video_packet.hpp"
+/* #include "doorlock_sniper/msg/video_packet.hpp" */
+#include "doorlock_sniper/serial_sender.hpp"
 
 namespace doorlock_sniper
 {
@@ -45,7 +48,7 @@ private:
   GstBus * bus_;
   
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;
-  rclcpp::Publisher<doorlock_sniper::msg::VideoPacket>::SharedPtr packet_pub_;
+  /* rclcpp::Publisher<doorlock_sniper::msg::VideoPacket>::SharedPtr packet_pub_; */
   
   // 统计与状态（调整顺序，与初始化列表一致）
   uint64_t packet_sequence_id_ = 0;   // 移到这里，先声明
@@ -84,7 +87,7 @@ private:
   int param_output_size_ = 400;
   int param_output_fps_ = 60;
   int param_target_bitrate_ = 40;
-  int param_packet_size_ = 150;
+  int param_packet_size_ = 200;
   bool param_static_simplify_ = true;
   int param_motion_threshold_ = 14;
   int param_motion_erode_px_ = 1;
@@ -108,6 +111,27 @@ private:
   std::string param_input_topic_;
   std::string param_x264_preset_ = "auto";
   std::string param_debug_dump_dir_ = "sniper_debug_imgs";
+
+	//串口设置
+	std::string param_serial_device_ = "/dev/serial/by-id/...";//TODO
+	int param_serial_baudrate_ = 921600;
+	bool param_enable_serial_tx_ = true;
+	std::unique_ptr<SerialSender> serial_sender_;
+	//裁判系统消息外层的sequence_id
+	uint8_t referee_seq_;
+
+	/* //视频数据包头 */
+/* #pragma pack(push, 1) */
+	/* struct VideoChunkHeader { */
+	/* 	uint64_t sequence_id; */
+	/* 	/1* uint16_t payload_len; *1/ */
+	/* }; */
+/* #pragma pack(pop) */
+
+	//打包数据
+	/* std::vector<uint8_t> pack_video_data(const VideoChunkHeader& vhdr, const uint8_t* data, size_t data_size);//TODO */
+	/* std::vector<uint8_t> pack_referee_frame(uint16_t cmd_id, const uint8_t* data, size_t len); */
+	std::vector<uint8_t> pack_mcu_packet(uint8_t* data);
 };
 
 } // namespace doorlock_sniper

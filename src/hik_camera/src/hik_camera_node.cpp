@@ -44,6 +44,9 @@ public:
     MVCC_ENUMVALUE stEnumValue = { 0 };
     MV_CC_GetEnumValue(camera_handle_, "PixelFormat", &stEnumValue);
     RCLCPP_INFO(this->get_logger(), "Camera support %d pixel format(s)", stEnumValue.nSupportedNum);
+	//check the bayer mode
+	  RCLCPP_INFO(this->get_logger(), "Current PixelFormat = 0x%x", stEnumValue.nCurValue);
+
 
     MVCC_INTVALUE_EX stIntValue = { 0 };
     MV_CC_GetIntValueEx(camera_handle_, "Width", &stIntValue);
@@ -105,16 +108,17 @@ public:
             out_frame.pBufAddr
           );
           
-          cv::Mat rgb_mat(
+          cv::Mat bgr_mat(
             out_frame.stFrameInfo.nHeight,
             out_frame.stFrameInfo.nWidth,
             CV_8UC3,
             image_msg_.data.data()
           );
           
-          cv::cvtColor(bayer_mat, rgb_mat, cv::COLOR_BayerRG2RGB);
+		  //这里很奇怪， cv::COLOR_BayerRG2RGB转换出来图像内存顺序是BGR
+          cv::cvtColor(bayer_mat, bgr_mat, cv::COLOR_BayerRG2RGB);
           
-          if (rgb_mat.empty()) {
+          if (bgr_mat.empty()) {
             RCLCPP_ERROR(this->get_logger(), "OpenCV cvtColor failed!");
             MV_CC_FreeImageBuffer(camera_handle_, &out_frame);
             continue;
@@ -127,9 +131,9 @@ public:
             int pixel_index = center_y * image_msg_.step + center_x * 3;
             
             if (pixel_index + 2 < image_msg_.data.size()) {
-              uint8_t r = image_msg_.data[pixel_index];
+              uint8_t b = image_msg_.data[pixel_index];
               uint8_t g = image_msg_.data[pixel_index + 1];
-              uint8_t b = image_msg_.data[pixel_index + 2];
+              uint8_t r = image_msg_.data[pixel_index + 2];
               
               RCLCPP_INFO(this->get_logger(), 
                 "\x1b[1;32mFrame %d - Pixel at (%d, %d): R=%d, G=%d, B=%d\x1b[0m",
@@ -153,7 +157,7 @@ public:
           fail_conut_++;
         }
 
-        if (fail_conut_ > 5) {//一旦插上了， 要是拔下来没抓到图像就会直接触发rclcpp::shutdown然后退出
+        if (fail_conut_ > 5) {
           RCLCPP_FATAL(this->get_logger(), "Camera failed!");
           rclcpp::shutdown();
         }
